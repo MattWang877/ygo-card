@@ -35,6 +35,7 @@ pre{white-space:pre-wrap;font-family:inherit;margin:8px 0 0}
 <body>
 <h1>遊戲王卡片翻譯</h1>
 <p class="sub">拍照時把卡對齊黃框就好。上傳的圖片若認不出來，再用手指框住卡名。</p>
+<p id="ready" class="sub">正在背景下載辨識資料…</p>
 <button type="button" id="open" class="btn">拍照</button>
 <input id="photo" type="file" accept="image/*" capture="environment" hidden>
 <div id="cam" hidden>
@@ -307,6 +308,14 @@ $('shot').addEventListener('click', async () => {
   $('picker').hidden = false;
   readCard(r.x, r.y, r.w, r.h);
 });
+
+// 一打開就在背景下載辨識資料，按拍照時多半已經好了
+const ready = $('ready');
+loading.then(() => Promise.all([
+  getWorker('eng', {tessedit_char_whitelist:'0123456789 ', tessedit_pageseg_mode:'7'}),
+  getWorker('jpn', {tessedit_pageseg_mode:'7'})
+])).then(() => { ready.textContent = '辨識功能已就緒。'; })
+  .catch(() => { ready.textContent = '辨識資料還沒下載完成，拍照時會再試一次。'; });
 
 $('form').addEventListener('submit', e => {
   e.preventDefault();
