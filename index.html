@@ -15,8 +15,10 @@ h1{font-size:1.3rem;margin:0 0 8px}
 .btn{display:block;text-align:center;background:#1d4ed8;color:#fff;border:0;cursor:pointer}
 .row{display:flex;gap:8px;margin:12px 0}
 .row input{flex:1;min-width:0}
-#preview{max-width:100%;max-height:220px;margin:8px auto}
-#preview:not([hidden]){display:block}
+.alt{background:transparent;color:inherit;border:1px solid #888;margin-top:8px}
+#picker{position:relative;width:fit-content;max-width:100%;margin:8px auto;touch-action:none;user-select:none;-webkit-user-select:none}
+#preview{display:block;max-width:100%;max-height:70vh;-webkit-touch-callout:none}
+#box{position:absolute;border:2px solid #facc15;background:rgba(250,204,21,.2);pointer-events:none}
 .card{border:1px solid #888;border-radius:8px;padding:12px;margin:12px 0}
 .card h2{font-size:1.15rem;margin:0}
 .pic{display:block;width:70%;max-width:280px;height:auto;margin:10px auto;border-radius:6px}
@@ -26,9 +28,10 @@ pre{white-space:pre-wrap;font-family:inherit;margin:8px 0 0}
 </head>
 <body>
 <h1>遊戲王卡片翻譯</h1>
-<p class="sub">靠近拍卡片左下角的 8 位數密碼，數字要清楚、不反光。</p>
-<label class="btn">拍照辨識<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
-<img id="preview" alt="剛拍的照片" hidden>
+<p class="sub">拍照或上傳後，用手指框住卡名（或左下角 8 位數密碼）。</p>
+<label class="btn">拍照<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
+<label class="btn alt">上傳圖片<input id="album" type="file" accept="image/*" hidden></label>
+<div id="picker" hidden><img id="preview" alt="卡片照片" draggable="false"><div id="box" hidden></div></div>
 <form class="row" id="form">
   <input id="query" type="text" placeholder="密碼或日文卡名" aria-label="密碼或日文卡名">
   <button>查詢</button>
@@ -66,7 +69,10 @@ async function search(q){
   if (!hit.length && n.length >= 2) hit = cards.filter(c => norm(c[1]).includes(n) || norm(c[2]).includes(n));
   hit = [...new Map(hit.map(c => [c[2] + c[3], c])).values()];
   say(!hit.length ? '查不到「' + q + '」。' : hit.length > 1 ? '找到 ' + hit.length + ' 張相近的卡，請對照卡名。' : '');
-  $('results').replaceChildren(...hit.slice(0, 10).map(c => {
+  $('results').replaceChildren(...hit.slice(0, 10).map(cardBox));
+}
+
+function cardBox(c){
     const box = el('div', '', 'card');
     const img = el('img', '', 'pic');
     img.src = 'https://cdn.233.momobako.com/ygopro/pics/' + c[0] + '.jpg';
@@ -75,53 +81,138 @@ async function search(q){
     img.onerror = () => img.replaceWith(el('div', '（這張卡沒有圖片）', 'sub'));
     box.append(el('h2', c[2]), el('div', c[1], 'sub'), img, el('pre', c[3]));
     return box;
-  }));
 }
 
-// 只取照片下半部、放大轉灰階，幫助辨識小字
-async function prepare(file, fromRatio){
-  const bmp = await createImageBitmap(file);
-  const top = Math.round(bmp.height * fromRatio);
-  const h = bmp.height - top;
-  const scale = 2000 / Math.max(bmp.width, h);
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bmp.width * scale);
-  canvas.height = Math.round(h * scale);
-  const ctx = canvas.getContext('2d');
-  ctx.filter = 'grayscale(1) contrast(1.6)';
-  ctx.drawImage(bmp, 0, top, bmp.width, h, 0, 0, canvas.width, canvas.height);
-  return canvas;
+// 把照片的一塊放大畫到畫布上（不用 ctx.filter，iPhone Safari 不支援）
+function crop(bmp, x, y, w, h, scale){
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+  c.getContext('2d').drawImage(bmp, x, y, w, h, 0, 0, c.width, c.height);
+  return c;
 }
 
-$('photo').addEventListener('change', async e => {
+// 灰階反白：卡名常是淺色字，反白後比較好認
+function invert(src){
+  const c = document.createElement('canvas');
+  c.width = src.width; c.height = src.height;
+  const g = c.getContext('2d');
+  g.drawImage(src, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+  for (let i = 0; i < p.length; i += 4) p[i] = p[i+1] = p[i+2] = 255 - (p[i] * 0.3 + p[i+1] * 0.59 + p[i+2] * 0.11);
+  g.putImageData(d, 0, 0);
+  return c;
+}
+
+// 在 OCR 的每一行裡找最像的卡名（容許認錯幾個字）
+const clean = t => norm(t).replace(/[『』「」【】\[\]()|]/g, '');
+function matchNames(lines, list){
+  const texts = lines.map(clean).filter(t => t.length >= 3);
+  const out = [];
+  for (const c of list) {
+    const name = clean(c[1]), n = name.length;
+    if (n < 3) continue;
+    let best = 0;
+    for (const t of texts) {
+      let prev = new Array(t.length + 1).fill(0);
+      for (let i = 1; i <= n; i++) {
+        const cur = [i];
+        for (let j = 1; j <= t.length; j++) cur[j] = Math.min(prev[j - 1] + (name[i - 1] === t[j - 1] ? 0 : 1), prev[j] + 1, cur[j - 1] + 1);
+        prev = cur;
+      }
+      const d = Math.min(...prev);
+      if (d / n <= (n < 5 ? 0 : n < 7 ? 0.34 : 0.45)) best = Math.max(best, n - 2 * d);
+    }
+    if (best) out.push([best, c]);
+  }
+  out.sort((a, b) => b[0] - a[0]);
+  return out.filter(x => x[0] >= out[0][0] - 1).slice(0, 5).map(x => x[1]);
+}
+
+function showCards(hit, note){
+  say(note);
+  $('results').replaceChildren(...hit.map(cardBox));
+}
+
+let bmp, url, start;
+const workers = {};
+function getWorker(lang, params){
+  if (!workers[lang]) {
+    workers[lang] = Tesseract.createWorker(lang).then(async w => { await w.setParameters(params); return w; });
+    workers[lang].catch(() => { delete workers[lang]; });
+  }
+  return workers[lang];
+}
+
+async function pick(e){
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
-  $('preview').src = URL.createObjectURL(file);
-  $('preview').hidden = false;
+  latest++;
   $('results').replaceChildren();
-  say('辨識中，第一次會比較久…');
+  $('query').value = '';
+  $('box').hidden = true;
+  try { bmp = await createImageBitmap(file); } catch (err) { return say('這張圖片讀不了，請改用 JPG。'); }
+  if (url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(file);
+  $('preview').src = url;
+  $('picker').hidden = false;
+  say('請用手指在照片上框住卡名。');
+}
+$('photo').addEventListener('change', pick);
+$('album').addEventListener('change', pick);
+
+// 框選
+const point = e => {
+  const r = $('preview').getBoundingClientRect();
+  return { x: Math.min(Math.max(e.clientX - r.left, 0), r.width), y: Math.min(Math.max(e.clientY - r.top, 0), r.height), W: r.width, H: r.height };
+};
+function area(a, b){ return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) }; }
+$('picker').addEventListener('pointerdown', e => { start = point(e); $('picker').setPointerCapture(e.pointerId); e.preventDefault(); });
+$('picker').addEventListener('pointermove', e => {
+  if (!start) return;
+  const r = area(start, point(e));
+  Object.assign($('box').style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+  $('box').hidden = false;
+});
+$('picker').addEventListener('pointercancel', () => { start = null; });
+$('picker').addEventListener('pointerup', e => {
+  if (!start) return;
+  const end = point(e), r = area(start, end);
+  start = null;
+  if (r.w < 30 || r.h < 8) return say('框太小了，請拖曳框住整個卡名。');
+  const k = bmp.width / end.W;
+  read(r.x * k, r.y * k, r.w * k, r.h * k);
+});
+
+async function read(x, y, w, h){
   const run = ++latest;
-  let worker;
+  $('results').replaceChildren();
+  say('辨識中，第一次要下載辨識資料，會比較久…');
   try {
-    worker = await Tesseract.createWorker('eng');
-    await worker.setParameters({tessedit_char_whitelist:'0123456789 ', tessedit_pageseg_mode:'11'});
-    let code;
-    for (const from of [0.6, 0]) {
-      const { data } = await worker.recognize(await prepare(file, from));
-      code = (data.text.match(/(?<!\d)\d{8}(?!\d)/) || [])[0];
-      if (code) break;
+    cards = cards || await loading;
+    // 同一塊用三種大小各讀一次，框得鬆也比較容易讀到
+    const pics = [140, 80, 220].map(t => crop(bmp, x, y, w, h, Math.min(6, t / h, 2400 / w)));
+    const num = await getWorker('eng', {tessedit_char_whitelist:'0123456789 ', tessedit_pageseg_mode:'7'});
+    let hit = [];
+    for (const pic of pics) {
+      const digits = (await num.recognize(pic)).data.text.replace(/\D/g, '');
+      // 可能多讀到雜字：每一段 8 位數都拿去比對
+      for (let i = 0; !hit.length && i + 8 <= digits.length && digits.length <= 12; i++) hit = cards.filter(c => c[0] === Number(digits.slice(i, i + 8)));
+      if (hit.length || run !== latest) break;
+    }
+    if (!hit.length && run === latest) {
+      const jp = await getWorker('jpn', {tessedit_pageseg_mode:'7'});
+      const lines = [];
+      for (const pic of pics) for (const v of [pic, invert(pic)]) lines.push(...(await jp.recognize(v)).data.text.split('\n'));
+      hit = matchNames(lines, cards);
     }
     if (run !== latest) return;
-    if (!code) return say('沒讀到 8 位數密碼，請靠近一點再拍，或手動輸入。');
-    $('query').value = code;
-    search(code);
+    if (!hit.length) return say('認不出來，請重新框一次（框緊一點），或直接輸入卡名。');
+    showCards(hit, hit.length > 1 ? '可能是下面其中一張，請用卡圖核對。' : '請用卡圖核對。');
   } catch (err) {
     if (run === latest) say('辨識失敗，請手動輸入。' + (err.message || err));
-  } finally {
-    if (worker) await worker.terminate();
   }
-});
+}
 
 $('form').addEventListener('submit', e => {
   e.preventDefault();
