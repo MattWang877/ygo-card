@@ -19,6 +19,12 @@ h1{font-size:1.3rem;margin:0 0 8px}
 #picker{position:relative;width:fit-content;max-width:100%;margin:8px auto;touch-action:none;user-select:none;-webkit-user-select:none}
 #preview{display:block;max-width:100%;max-height:70vh;-webkit-touch-callout:none}
 #box{position:absolute;border:2px solid #facc15;background:rgba(250,204,21,.2);pointer-events:none}
+button.btn{width:100%}
+#shot{flex:1}
+#view{position:relative;width:fit-content;max-width:100%;margin:8px auto}
+#video{display:block;max-width:100%;max-height:56vh}
+#frame{position:absolute;border:3px solid #facc15;border-radius:6px;box-shadow:0 0 0 999px rgba(0,0,0,.45);pointer-events:none}
+#view{overflow:hidden}
 .card{border:1px solid #888;border-radius:8px;padding:12px;margin:12px 0}
 .card h2{font-size:1.15rem;margin:0}
 .pic{display:block;width:70%;max-width:280px;height:auto;margin:10px auto;border-radius:6px}
@@ -28,8 +34,14 @@ pre{white-space:pre-wrap;font-family:inherit;margin:8px 0 0}
 </head>
 <body>
 <h1>遊戲王卡片翻譯</h1>
-<p class="sub">拍照或上傳後，用手指框住卡名（或左下角 8 位數密碼）。</p>
-<label class="btn">拍照<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
+<p class="sub">拍照時把卡對齊黃框就好。上傳的圖片若認不出來，再用手指框住卡名。</p>
+<button type="button" id="open" class="btn">拍照</button>
+<input id="photo" type="file" accept="image/*" capture="environment" hidden>
+<div id="cam" hidden>
+  <div id="view"><video id="video" playsinline muted autoplay></video><div id="frame"></div></div>
+  <p class="sub">把整張卡對齊黃框，避開反光。</p>
+  <div class="row"><button type="button" id="shot" class="btn">快門</button><button type="button" id="close">關閉</button></div>
+</div>
 <label class="btn alt">上傳圖片<input id="album" type="file" accept="image/*" hidden></label>
 <div id="picker" hidden><img id="preview" alt="卡片照片" draggable="false"><div id="box" hidden></div></div>
 <form class="row" id="form">
@@ -112,6 +124,8 @@ function matchNames(lines, list){
     const name = clean(c[1]), n = name.length;
     if (n < 3) continue;
     let best = 0;
+    // 片假名雜訊很容易湊出相似字串，漢字多的卡名才放寬
+    const kanji = (name.match(/[\u4e00-\u9fff]/g) || []).length;
     for (const t of texts) {
       let prev = new Array(t.length + 1).fill(0);
       for (let i = 1; i <= n; i++) {
@@ -120,7 +134,8 @@ function matchNames(lines, list){
         prev = cur;
       }
       const d = Math.min(...prev);
-      if (d / n <= (n < 5 ? 0 : n < 7 ? 0.34 : 0.45)) best = Math.max(best, n - 2 * d);
+      // 短卡名容易被雜訊碰上：要完全一致，3 個字的還要整行幾乎只有它
+      if (n < 5 ? d === 0 && (n === 4 || t.length <= n + 1) : d / n <= (n < 6 ? 0.2 : kanji >= 3 ? 0.45 : 0.25)) best = Math.max(best, n - 2 * d);
     }
     if (best) out.push([best, c]);
   }
@@ -156,7 +171,8 @@ async function pick(e){
   url = URL.createObjectURL(file);
   $('preview').src = url;
   $('picker').hidden = false;
-  say('請用手指在照片上框住卡名。');
+  // 先當作整張圖就是卡片來讀，讀不到再請使用者框選
+  readCard(0, 0, bmp.width, bmp.height);
 }
 $('photo').addEventListener('change', pick);
 $('album').addEventListener('change', pick);
@@ -184,35 +200,113 @@ $('picker').addEventListener('pointerup', e => {
   read(r.x * k, r.y * k, r.w * k, r.h * k);
 });
 
+async function recognize(x, y, w, h, run){
+  cards = cards || await loading;
+  // 同一塊用三種大小各讀一次，框得鬆也比較容易讀到
+  const pics = [140, 80, 220].map(t => crop(bmp, x, y, w, h, Math.min(6, t / h, 2400 / w)));
+  const num = await getWorker('eng', {tessedit_char_whitelist:'0123456789 ', tessedit_pageseg_mode:'7'});
+  let hit = [];
+  for (const pic of pics) {
+    const digits = (await num.recognize(pic)).data.text.replace(/\D/g, '');
+    // 可能多讀到雜字：每一段 8 位數都拿去比對
+    for (let i = 0; !hit.length && i + 8 <= digits.length && digits.length <= 12; i++) hit = cards.filter(c => c[0] === Number(digits.slice(i, i + 8)));
+    if (hit.length || run !== latest) break;
+  }
+  if (!hit.length && run === latest) {
+    const jp = await getWorker('jpn', {tessedit_pageseg_mode:'7'});
+    const lines = [];
+    for (const pic of pics) for (const v of [pic, invert(pic)]) lines.push(...(await jp.recognize(v)).data.text.split('\n'));
+    hit = matchNames(lines, cards);
+  }
+  return hit;
+}
+
+const found = hit => showCards(hit, hit.length > 1 ? '可能是下面其中一張，請用卡圖核對。' : '請用卡圖核對。');
+
 async function read(x, y, w, h){
   const run = ++latest;
   $('results').replaceChildren();
   say('辨識中，第一次要下載辨識資料，會比較久…');
   try {
-    cards = cards || await loading;
-    // 同一塊用三種大小各讀一次，框得鬆也比較容易讀到
-    const pics = [140, 80, 220].map(t => crop(bmp, x, y, w, h, Math.min(6, t / h, 2400 / w)));
-    const num = await getWorker('eng', {tessedit_char_whitelist:'0123456789 ', tessedit_pageseg_mode:'7'});
-    let hit = [];
-    for (const pic of pics) {
-      const digits = (await num.recognize(pic)).data.text.replace(/\D/g, '');
-      // 可能多讀到雜字：每一段 8 位數都拿去比對
-      for (let i = 0; !hit.length && i + 8 <= digits.length && digits.length <= 12; i++) hit = cards.filter(c => c[0] === Number(digits.slice(i, i + 8)));
-      if (hit.length || run !== latest) break;
-    }
-    if (!hit.length && run === latest) {
-      const jp = await getWorker('jpn', {tessedit_pageseg_mode:'7'});
-      const lines = [];
-      for (const pic of pics) for (const v of [pic, invert(pic)]) lines.push(...(await jp.recognize(v)).data.text.split('\n'));
-      hit = matchNames(lines, cards);
-    }
+    const hit = await recognize(x, y, w, h, run);
     if (run !== latest) return;
     if (!hit.length) return say('認不出來，請重新框一次（框緊一點），或直接輸入卡名。');
-    showCards(hit, hit.length > 1 ? '可能是下面其中一張，請用卡圖核對。' : '請用卡圖核對。');
+    found(hit);
   } catch (err) {
     if (run === latest) say('辨識失敗，請手動輸入。' + (err.message || err));
   }
 }
+
+// 知道卡片在照片上的位置，就照固定版面讀卡名，讀不到再讀左下角密碼
+const SPOTS = [[.04,.03,.78,.09], [.03,.015,.82,.12], [.07,.06,.73,.065], [.04,.045,.72,.065], [.025,.935,.2,.045], [.01,.92,.26,.07], [.03,.945,.16,.035]];
+async function readCard(cx, cy, cw, ch){
+  const run = ++latest;
+  $('results').replaceChildren();
+  say('辨識中，第一次要下載辨識資料，會比較久…');
+  try {
+    for (const [x, y, w, h] of SPOTS) {
+      const hit = await recognize(cx + x * cw, cy + y * ch, w * cw, h * ch, run);
+      if (run !== latest) return;
+      if (hit.length) return found(hit);
+    }
+    $('picker').hidden = false;
+    say('自動認不出來。請重拍一次，或在照片上用手指框住卡名。');
+  } catch (err) {
+    if (run === latest) say('辨識失敗，請手動輸入。' + (err.message || err));
+  }
+}
+
+// 相機畫面與對齊框
+let stream;
+function stopCam(){
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+  $('cam').hidden = true;
+}
+function frameRect(){
+  const W = $('video').videoWidth, H = $('video').videoHeight;
+  const h = Math.min(H * 0.92, W * 0.92 * 86 / 59), w = h * 59 / 86;
+  return { x: (W - w) / 2, y: (H - h) / 2, w, h, W, H };
+}
+function placeFrame(){
+  const r = frameRect();
+  if (!r.W) return;
+  Object.assign($('frame').style, { left: r.x / r.W * 100 + '%', top: r.y / r.H * 100 + '%', width: r.w / r.W * 100 + '%', height: r.h / r.H * 100 + '%' });
+}
+$('video').addEventListener('loadedmetadata', placeFrame);
+$('video').addEventListener('resize', placeFrame);
+$('open').addEventListener('click', async () => {
+  stopCam();
+  latest++;
+  $('results').replaceChildren();
+  $('picker').hidden = true;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 2560 }, height: { ideal: 1920 } } });
+  } catch (err) {
+    say('開不了相機，改用系統相機。拍完若認不出來，再框住卡名。');
+    return $('photo').click();
+  }
+  $('video').srcObject = stream;
+  $('cam').hidden = false;
+  say('');
+  $('video').play().catch(() => {});
+});
+$('close').addEventListener('click', stopCam);
+$('shot').addEventListener('click', async () => {
+  const r = frameRect();
+  if (!r.W) return;
+  const c = document.createElement('canvas');
+  c.width = r.W; c.height = r.H;
+  c.getContext('2d').drawImage($('video'), 0, 0);
+  stopCam();
+  bmp = await createImageBitmap(c);
+  if (url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.92)));
+  $('preview').src = url;
+  $('box').hidden = true;
+  $('picker').hidden = false;
+  readCard(r.x, r.y, r.w, r.h);
+});
 
 $('form').addEventListener('submit', e => {
   e.preventDefault();
