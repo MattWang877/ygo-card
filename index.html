@@ -123,7 +123,7 @@ function matchNames(lines, list){
       }
       const d = Math.min(...prev);
       // 短卡名容易被雜訊碰上：要完全一致，3 個字的還要整行幾乎只有它
-      if (n < 5 ? d === 0 && t.length <= n + 1 : d / n <= (n < 6 ? 0.2 : kanji >= 3 ? 0.45 : 0.25)) best = Math.max(best, n - 2 * d);
+      if (n < 5 ? d === 0 && t.length <= n + 1 : d / n <= (n < 6 ? (kanji ? 0.2 : 0) : kanji >= 3 ? 0.35 : 0.25)) best = Math.max(best, n - 2 * d);
     }
     if (best) out.push([best, c]);
   }
@@ -267,6 +267,47 @@ function findCards(src){
 // 卡片上卡名與密碼的位置（佔卡片寬高的比例）
 const SPOTS = [[.04,.03,.78,.09], [.03,.015,.82,.12], [.07,.06,.73,.065], [.04,.045,.72,.065], [.025,.935,.2,.045], [.01,.92,.26,.07], [.03,.945,.16,.035]];
 
+// 閃卡的卡名會反光，效果欄比較好讀：用日文效果文比對
+let texts;
+function loadTexts(){
+  texts = texts || fetch('jptext.json').then(r => { if (!r.ok) throw new Error('效果文下載失敗'); return r.json(); })
+    .then(list => list.map(t => letters(t)));
+  texts.catch(() => { texts = null; });
+  return texts;
+}
+const letters = t => norm(t).replace(/[^ぁ-んァ-ヶ一-龠々a-z0-9]/g, '');
+
+async function matchText(raw){
+  const q = letters(raw);
+  if (q.length < 25) return [];
+  cards = cards || await loading;
+  const all = await loadTexts();
+  const grams = [...new Set(Array.from({ length: q.length - 1 }, (_, i) => q.slice(i, i + 2)))];
+  const has = all.map(t => grams.filter(g => t.includes(g)));
+  const df = new Map();
+  for (const list of has) for (const g of list) df.set(g, (df.get(g) || 0) + 1);
+  const idf = g => Math.log(all.length / df.get(g));
+  const total = [...df.keys()].reduce((v, g) => v + idf(g), 0);
+  const scored = all.map((t, i) => [
+    has[i].reduce((v, g) => v + idf(g), 0) / total * (.7 + .3 * Math.min(q.length, t.length) / Math.max(q.length, t.length)),
+    cards[i]
+  ]).sort((a, b) => b[0] - a[0]);
+  const best = scored[0][0];
+  if (best < .45) return [];
+  const hit = scored.filter(x => x[0] >= best - .05).map(x => x[1]);
+  const uniq = [...new Map(hit.map(c => [c[2] + c[3], c])).values()];
+  return uniq.length <= 3 ? uniq : [];
+}
+
+// 讀一塊多行文字；psm 6 是整塊文字，3 是整張照片自動分段
+async function readText(src, x, y, w, h, width, psm){
+  const jp = await getWorker('jpn', {});
+  await jp.setParameters({ tessedit_pageseg_mode: psm });
+  const text = (await jp.recognize(crop(src, x, y, w, h, width / w))).data.text;
+  await jp.setParameters({ tessedit_pageseg_mode: '7' });
+  return matchText(text);
+}
+
 async function auto(){
   const run = ++latest;
   $('results').replaceChildren();
@@ -275,7 +316,16 @@ async function auto(){
     await new Promise(ok => setTimeout(ok, 30));
     const list = [...findCards(bmp), bmp];
     say('辨識中…');
-    // 先讓每個候選框讀卡名位置，都讀不到再試其他位置
+    // 第一步：讀效果欄（不受卡名反光影響）
+    for (const card of list.slice(0, -1)) {
+      const hit = await readText(card, .05 * card.width, .735 * card.height, .9 * card.width, .2 * card.height, 1500, '6');
+      if (run !== latest) return;
+      if (hit.length) return found(hit);
+    }
+    const whole = await readText(bmp, 0, 0, bmp.width, bmp.height, Math.min(2400, Math.max(1600, bmp.width)), '3');
+    if (run !== latest) return;
+    if (whole.length) return found(whole);
+    // 第二步：卡名與密碼。先讓每個候選框讀卡名位置，都讀不到再試其他位置
     for (const [from, to] of [[0, 1], [1, SPOTS.length]]) {
       for (const card of list) for (const [x, y, w, h] of SPOTS.slice(from, to)) {
         const hit = await recognize(x * card.width, y * card.height, w * card.width, h * card.height, run, card);
@@ -283,11 +333,20 @@ async function auto(){
         if (hit.length) return found(hit);
       }
     }
-    say('認不出來。請讓整張卡入鏡、避開反光再拍一次，或直接輸入卡名。');
+    say('認不出來。閃卡請一次拍一張、靠近拍清楚下面的效果欄，或直接輸入卡名。');
   } catch (err) {
     if (run === latest) say('辨識失敗，請手動輸入。' + (err.message || err));
   }
 }
+
+// 一打開就在背景下載辨識資料，按拍照時多半已經好了
+const ready = $('ready');
+loading.then(() => Promise.all([
+  loadTexts(),
+  getWorker('eng', {tessedit_char_whitelist:'0123456789 ', tessedit_pageseg_mode:'7'}),
+  getWorker('jpn', {tessedit_pageseg_mode:'7'})
+])).then(() => { ready.textContent = '辨識功能已就緒。'; })
+  .catch(() => { ready.textContent = '辨識資料還沒下載完成，拍照時會再試一次。'; });
 
 $('form').addEventListener('submit', e => {
   e.preventDefault();
