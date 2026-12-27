@@ -16,15 +16,8 @@ h1{font-size:1.3rem;margin:0 0 8px}
 .row{display:flex;gap:8px;margin:12px 0}
 .row input{flex:1;min-width:0}
 .alt{background:transparent;color:inherit;border:1px solid #888;margin-top:8px}
-#picker{position:relative;width:fit-content;max-width:100%;margin:8px auto;touch-action:none;user-select:none;-webkit-user-select:none}
-#preview{display:block;max-width:100%;max-height:70vh;-webkit-touch-callout:none}
-#box{position:absolute;border:2px solid #facc15;background:rgba(250,204,21,.2);pointer-events:none}
-button.btn{width:100%}
-#shot{flex:1}
-#view{position:relative;width:fit-content;max-width:100%;margin:8px auto}
-#video{display:block;max-width:100%;max-height:56vh}
-#frame{position:absolute;border:3px solid #facc15;border-radius:6px;box-shadow:0 0 0 999px rgba(0,0,0,.45);pointer-events:none}
-#view{overflow:hidden}
+#preview{display:block;max-width:100%;max-height:40vh;margin:8px auto}
+#preview[hidden]{display:none}
 .card{border:1px solid #888;border-radius:8px;padding:12px;margin:12px 0}
 .card h2{font-size:1.15rem;margin:0}
 .pic{display:block;width:70%;max-width:280px;height:auto;margin:10px auto;border-radius:6px}
@@ -34,17 +27,11 @@ pre{white-space:pre-wrap;font-family:inherit;margin:8px 0 0}
 </head>
 <body>
 <h1>遊戲王卡片翻譯</h1>
-<p class="sub">拍照時把卡對齊黃框就好。上傳的圖片若認不出來，再用手指框住卡名。</p>
+<p class="sub">隨手拍就好，App 會自己找卡片。整張卡要入鏡、避開反光。</p>
 <p id="ready" class="sub">正在背景下載辨識資料…</p>
-<button type="button" id="open" class="btn">拍照</button>
-<input id="photo" type="file" accept="image/*" capture="environment" hidden>
-<div id="cam" hidden>
-  <div id="view"><video id="video" playsinline muted autoplay></video><div id="frame"></div></div>
-  <p class="sub">把整張卡對齊黃框，避開反光。</p>
-  <div class="row"><button type="button" id="shot" class="btn">快門</button><button type="button" id="close">關閉</button></div>
-</div>
+<label class="btn">拍照<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
 <label class="btn alt">上傳圖片<input id="album" type="file" accept="image/*" hidden></label>
-<div id="picker" hidden><img id="preview" alt="卡片照片" draggable="false"><div id="box" hidden></div></div>
+<img id="preview" alt="卡片照片" hidden>
 <form class="row" id="form">
   <input id="query" type="text" placeholder="密碼或日文卡名" aria-label="密碼或日文卡名">
   <button>查詢</button>
@@ -136,7 +123,7 @@ function matchNames(lines, list){
       }
       const d = Math.min(...prev);
       // 短卡名容易被雜訊碰上：要完全一致，3 個字的還要整行幾乎只有它
-      if (n < 5 ? d === 0 && (n === 4 || t.length <= n + 1) : d / n <= (n < 6 ? 0.2 : kanji >= 3 ? 0.45 : 0.25)) best = Math.max(best, n - 2 * d);
+      if (n < 5 ? d === 0 && t.length <= n + 1 : d / n <= (n < 6 ? 0.2 : kanji >= 3 ? 0.45 : 0.25)) best = Math.max(best, n - 2 * d);
     }
     if (best) out.push([best, c]);
   }
@@ -149,7 +136,7 @@ function showCards(hit, note){
   $('results').replaceChildren(...hit.map(cardBox));
 }
 
-let bmp, url, start;
+let bmp, url;
 const workers = {};
 function getWorker(lang, params){
   if (!workers[lang]) {
@@ -166,45 +153,20 @@ async function pick(e){
   latest++;
   $('results').replaceChildren();
   $('query').value = '';
-  $('box').hidden = true;
   try { bmp = await createImageBitmap(file); } catch (err) { return say('這張圖片讀不了，請改用 JPG。'); }
   if (url) URL.revokeObjectURL(url);
   url = URL.createObjectURL(file);
   $('preview').src = url;
-  $('picker').hidden = false;
-  // 先當作整張圖就是卡片來讀，讀不到再請使用者框選
-  readCard(0, 0, bmp.width, bmp.height);
+  $('preview').hidden = false;
+  auto();
 }
 $('photo').addEventListener('change', pick);
 $('album').addEventListener('change', pick);
 
-// 框選
-const point = e => {
-  const r = $('preview').getBoundingClientRect();
-  return { x: Math.min(Math.max(e.clientX - r.left, 0), r.width), y: Math.min(Math.max(e.clientY - r.top, 0), r.height), W: r.width, H: r.height };
-};
-function area(a, b){ return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) }; }
-$('picker').addEventListener('pointerdown', e => { start = point(e); $('picker').setPointerCapture(e.pointerId); e.preventDefault(); });
-$('picker').addEventListener('pointermove', e => {
-  if (!start) return;
-  const r = area(start, point(e));
-  Object.assign($('box').style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
-  $('box').hidden = false;
-});
-$('picker').addEventListener('pointercancel', () => { start = null; });
-$('picker').addEventListener('pointerup', e => {
-  if (!start) return;
-  const end = point(e), r = area(start, end);
-  start = null;
-  if (r.w < 30 || r.h < 8) return say('框太小了，請拖曳框住整個卡名。');
-  const k = bmp.width / end.W;
-  read(r.x * k, r.y * k, r.w * k, r.h * k);
-});
-
-async function recognize(x, y, w, h, run){
+async function recognize(x, y, w, h, run, src = bmp){
   cards = cards || await loading;
   // 同一塊用三種大小各讀一次，框得鬆也比較容易讀到
-  const pics = [140, 80, 220].map(t => crop(bmp, x, y, w, h, Math.min(6, t / h, 2400 / w)));
+  const pics = [140, 80, 220].map(t => crop(src, x, y, w, h, Math.min(6, t / h, 2400 / w)));
   const num = await getWorker('eng', {tessedit_char_whitelist:'0123456789 ', tessedit_pageseg_mode:'7'});
   let hit = [];
   for (const pic of pics) {
@@ -224,98 +186,108 @@ async function recognize(x, y, w, h, run){
 
 const found = hit => showCards(hit, hit.length > 1 ? '可能是下面其中一張，請用卡圖核對。' : '請用卡圖核對。');
 
-async function read(x, y, w, h){
-  const run = ++latest;
-  $('results').replaceChildren();
-  say('辨識中，第一次要下載辨識資料，會比較久…');
-  try {
-    const hit = await recognize(x, y, w, h, run);
-    if (run !== latest) return;
-    if (!hit.length) return say('認不出來，請重新框一次（框緊一點），或直接輸入卡名。');
-    found(hit);
-  } catch (err) {
-    if (run === latest) say('辨識失敗，請手動輸入。' + (err.message || err));
+// 找卡片外框：先把照片轉正，再找長寬比 59:86、四邊都有明顯邊緣的矩形
+function findCards(src){
+  const s = Math.min(1, 480 / Math.max(src.width, src.height));
+  const W = Math.round(src.width * s), H = Math.round(src.height * s);
+  const gray = angle => {
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.translate(W / 2, H / 2); g.rotate(-angle); g.drawImage(src, -W / 2, -H / 2, W, H);
+    const d = g.getImageData(0, 0, W, H).data, out = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) out[i] = d[i*4] * .3 + d[i*4+1] * .59 + d[i*4+2] * .11;
+    return out;
+  };
+  // 傾斜角度：哪個角度下邊緣點最能排成直線與橫線
+  let a = gray(0);
+  const pts = [];
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x;
+    if (Math.hypot(a[i+1] - a[i-1], a[i+W] - a[i-W]) > 50) pts.push(x - W / 2, y - H / 2);
   }
-}
-
-// 知道卡片在照片上的位置，就照固定版面讀卡名，讀不到再讀左下角密碼
-const SPOTS = [[.04,.03,.78,.09], [.03,.015,.82,.12], [.07,.06,.73,.065], [.04,.045,.72,.065], [.025,.935,.2,.045], [.01,.92,.26,.07], [.03,.945,.16,.035]];
-async function readCard(cx, cy, cw, ch){
-  const run = ++latest;
-  $('results').replaceChildren();
-  say('辨識中，第一次要下載辨識資料，會比較久…');
-  try {
-    for (const [x, y, w, h] of SPOTS) {
-      const hit = await recognize(cx + x * cw, cy + y * ch, w * cw, h * ch, run);
-      if (run !== latest) return;
-      if (hit.length) return found(hit);
+  const step = 2 * Math.max(1, Math.ceil(pts.length / 16000)), size = W + H;
+  let deg = 0, top = 0;
+  for (let k = -25; k <= 25; k += .5) {
+    const c = Math.cos(k * Math.PI / 180), n = Math.sin(k * Math.PI / 180);
+    const px = new Int32Array(size), py = new Int32Array(size);
+    for (let i = 0; i < pts.length; i += step) {
+      px[Math.round(pts[i] * c + pts[i+1] * n + size / 2)]++;
+      py[Math.round(pts[i+1] * c - pts[i] * n + size / 2)]++;
     }
-    $('picker').hidden = false;
-    say('自動認不出來。請重拍一次，或在照片上用手指框住卡名。');
+    let v = 0;
+    for (let i = 0; i < size; i++) v += px[i] * px[i] + py[i] * py[i];
+    if (v > top) { top = v; deg = k; }
+  }
+  const angle = deg * Math.PI / 180;
+  if (deg) a = gray(angle);
+  // 直邊與橫邊（加粗 2 像素容許一點透視歪斜）
+  const V = new Uint8Array(W * H), Hz = new Uint8Array(W * H);
+  for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++) {
+    const i = y * W + x, gx = Math.abs(a[i+1] - a[i-1]), gy = Math.abs(a[i+W] - a[i-W]);
+    if (gx > 22 && gx > gy) for (let d = -2; d <= 2; d++) V[i+d] = 1;
+    if (gy > 22 && gy > gx) for (let d = -2; d <= 2; d++) Hz[i+d*W] = 1;
+  }
+  const cols = new Int32Array((W + 1) * (H + 1)), rows = new Int32Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    cols[(y+1)*W + x] = cols[y*W + x] + V[y*W + x];
+    rows[y*(W+1) + x + 1] = rows[y*(W+1) + x] + Hz[y*W + x];
+  }
+  const vline = (x, y1, y2) => (cols[y2*W + x] - cols[y1*W + x]) / (y2 - y1);
+  const hline = (y, x1, x2) => (rows[y*(W+1) + x2] - rows[y*(W+1) + x1]) / (x2 - x1);
+  const found = [];
+  for (let w = Math.round(W * .25); w < W - 4; w += 3) {
+    const h = Math.round(w * 86 / 59);
+    if (h >= H - 4) break;
+    for (let y = 2; y + h < H - 2; y += 3) for (let x = 2; x + w < W - 2; x += 3) {
+      const t = hline(y, x, x+w); if (t < .45) continue;
+      const l = vline(x, y, y+h); if (l < .45) continue;
+      const r = vline(x+w, y, y+h), b = hline(y+h, x, x+w);
+      const min = Math.min(t, l, r, b);
+      if (min < .45) continue;
+      found.push({ x, y, w, h, score: (t + l + r + b) / 4 * Math.pow(w / W, 2) });
+    }
+  }
+  found.sort((p, q) => q.score - p.score);
+  const keep = [];
+  for (const f of found) {
+    if (keep.every(k => Math.abs(k.x - f.x) + Math.abs(k.y - f.y) + Math.abs(k.w - f.w) > W * .08)) keep.push(f);
+    if (keep.length === 5) break;
+  }
+  // 依原解析度把每個候選框轉正裁出來
+  return keep.map(k => {
+    const c = document.createElement('canvas');
+    c.width = Math.round(k.w / s); c.height = Math.round(k.h / s);
+    const g = c.getContext('2d');
+    g.translate(-k.x / s, -k.y / s); g.translate(src.width / 2, src.height / 2); g.rotate(-angle);
+    g.drawImage(src, -src.width / 2, -src.height / 2);
+    return c;
+  });
+}
+
+// 卡片上卡名與密碼的位置（佔卡片寬高的比例）
+const SPOTS = [[.04,.03,.78,.09], [.03,.015,.82,.12], [.07,.06,.73,.065], [.04,.045,.72,.065], [.025,.935,.2,.045], [.01,.92,.26,.07], [.03,.945,.16,.035]];
+
+async function auto(){
+  const run = ++latest;
+  $('results').replaceChildren();
+  say('尋找卡片中…');
+  try {
+    await new Promise(ok => setTimeout(ok, 30));
+    const list = [...findCards(bmp), bmp];
+    say('辨識中…');
+    // 先讓每個候選框讀卡名位置，都讀不到再試其他位置
+    for (const [from, to] of [[0, 1], [1, SPOTS.length]]) {
+      for (const card of list) for (const [x, y, w, h] of SPOTS.slice(from, to)) {
+        const hit = await recognize(x * card.width, y * card.height, w * card.width, h * card.height, run, card);
+        if (run !== latest) return;
+        if (hit.length) return found(hit);
+      }
+    }
+    say('認不出來。請讓整張卡入鏡、避開反光再拍一次，或直接輸入卡名。');
   } catch (err) {
     if (run === latest) say('辨識失敗，請手動輸入。' + (err.message || err));
   }
 }
-
-// 相機畫面與對齊框
-let stream;
-function stopCam(){
-  if (stream) stream.getTracks().forEach(t => t.stop());
-  stream = null;
-  $('cam').hidden = true;
-}
-function frameRect(){
-  const W = $('video').videoWidth, H = $('video').videoHeight;
-  const h = Math.min(H * 0.92, W * 0.92 * 86 / 59), w = h * 59 / 86;
-  return { x: (W - w) / 2, y: (H - h) / 2, w, h, W, H };
-}
-function placeFrame(){
-  const r = frameRect();
-  if (!r.W) return;
-  Object.assign($('frame').style, { left: r.x / r.W * 100 + '%', top: r.y / r.H * 100 + '%', width: r.w / r.W * 100 + '%', height: r.h / r.H * 100 + '%' });
-}
-$('video').addEventListener('loadedmetadata', placeFrame);
-$('video').addEventListener('resize', placeFrame);
-$('open').addEventListener('click', async () => {
-  stopCam();
-  latest++;
-  $('results').replaceChildren();
-  $('picker').hidden = true;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 2560 }, height: { ideal: 1920 } } });
-  } catch (err) {
-    say('開不了相機，改用系統相機。拍完若認不出來，再框住卡名。');
-    return $('photo').click();
-  }
-  $('video').srcObject = stream;
-  $('cam').hidden = false;
-  say('');
-  $('video').play().catch(() => {});
-});
-$('close').addEventListener('click', stopCam);
-$('shot').addEventListener('click', async () => {
-  const r = frameRect();
-  if (!r.W) return;
-  const c = document.createElement('canvas');
-  c.width = r.W; c.height = r.H;
-  c.getContext('2d').drawImage($('video'), 0, 0);
-  stopCam();
-  bmp = await createImageBitmap(c);
-  if (url) URL.revokeObjectURL(url);
-  url = URL.createObjectURL(await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.92)));
-  $('preview').src = url;
-  $('box').hidden = true;
-  $('picker').hidden = false;
-  readCard(r.x, r.y, r.w, r.h);
-});
-
-// 一打開就在背景下載辨識資料，按拍照時多半已經好了
-const ready = $('ready');
-loading.then(() => Promise.all([
-  getWorker('eng', {tessedit_char_whitelist:'0123456789 ', tessedit_pageseg_mode:'7'}),
-  getWorker('jpn', {tessedit_pageseg_mode:'7'})
-])).then(() => { ready.textContent = '辨識功能已就緒。'; })
-  .catch(() => { ready.textContent = '辨識資料還沒下載完成，拍照時會再試一次。'; });
 
 $('form').addEventListener('submit', e => {
   e.preventDefault();
