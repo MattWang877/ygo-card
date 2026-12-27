@@ -19,6 +19,7 @@ h1{font-size:1.3rem;margin:0 0 8px}
 #preview:not([hidden]){display:block}
 .card{border:1px solid #888;border-radius:8px;padding:12px;margin:12px 0}
 .card h2{font-size:1.15rem;margin:0}
+.pic{display:block;width:70%;max-width:280px;height:auto;margin:10px auto;border-radius:6px}
 .sub{opacity:.7;font-size:.9rem}
 pre{white-space:pre-wrap;font-family:inherit;margin:8px 0 0}
 </style>
@@ -34,7 +35,7 @@ pre{white-space:pre-wrap;font-family:inherit;margin:8px 0 0}
 </form>
 <p id="status" role="status"></p>
 <div id="results"></div>
-<p class="sub">資料來源：MyCard ygopro-database，民間譯文自動轉繁體，非官方。更新至 2026-12-26。</p>
+<p class="sub">資料來源：MyCard ygopro-database，民間譯文自動轉繁體，非官方。更新至 2026-12-26。卡圖讀取自百鴿圖庫（簡體中文版）。</p>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script>
@@ -67,7 +68,12 @@ async function search(q){
   say(!hit.length ? '查不到「' + q + '」。' : hit.length > 1 ? '找到 ' + hit.length + ' 張相近的卡，請對照卡名。' : '');
   $('results').replaceChildren(...hit.slice(0, 10).map(c => {
     const box = el('div', '', 'card');
-    box.append(el('h2', c[2]), el('div', c[1], 'sub'), el('pre', c[3]));
+    const img = el('img', '', 'pic');
+    img.src = 'https://cdn.233.momobako.com/ygopro/pics/' + c[0] + '.jpg';
+    img.alt = c[2] + ' 卡圖';
+    img.loading = 'lazy';
+    img.onerror = () => img.replaceWith(el('div', '（這張卡沒有圖片）', 'sub'));
+    box.append(el('h2', c[2]), el('div', c[1], 'sub'), img, el('pre', c[3]));
     return box;
   }));
 }
