@@ -22,6 +22,11 @@ h1{font-size:1.3rem;margin:0 0 8px}
 .card h2{font-size:1.15rem;margin:0}
 .pic{display:block;width:70%;max-width:280px;height:auto;margin:10px auto;border-radius:6px}
 .sub{opacity:.7;font-size:.9rem}
+#cam{border:0;border-radius:8px;padding:12px;width:min(720px,94vw);box-sizing:border-box}
+#cam::backdrop{background:rgba(0,0,0,.7)}
+#cam video{display:block;width:100%;max-height:65vh;background:#000;border-radius:6px}
+#cam .row{margin:8px 0 0}
+#cam button{flex:1}
 pre{white-space:pre-wrap;font-family:inherit;margin:8px 0 0}
 </style>
 </head>
@@ -32,6 +37,11 @@ pre{white-space:pre-wrap;font-family:inherit;margin:8px 0 0}
 <label class="btn">拍照<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
 <label class="btn alt">上傳圖片<input id="album" type="file" accept="image/*" hidden></label>
 <img id="preview" alt="卡片照片" hidden>
+<dialog id="cam" aria-label="鏡頭拍照">
+  <video id="video" autoplay playsinline muted></video>
+  <p id="camMsg" class="sub" role="status"></p>
+  <div class="row"><button id="shoot" type="button">拍下</button><button id="camClose" type="button">取消</button></div>
+</dialog>
 <form class="row" id="form">
   <input id="query" type="text" placeholder="密碼或日文卡名" aria-label="密碼或日文卡名">
   <button>查詢</button>
@@ -149,7 +159,10 @@ function getWorker(lang, params){
 async function pick(e){
   const file = e.target.files[0];
   e.target.value = '';
-  if (!file) return;
+  if (file) useImage(file);
+}
+
+async function useImage(file){
   latest++;
   $('results').replaceChildren();
   $('query').value = '';
@@ -162,6 +175,54 @@ async function pick(e){
 }
 $('photo').addEventListener('change', pick);
 $('album').addEventListener('change', pick);
+
+// 電腦瀏覽器會忽略 capture、直接開檔案選擇器，所以改用網頁鏡頭；手機與平板仍開內建相機
+const cam = $('cam'), video = $('video');
+let stream, camRun = 0;
+$('photo').addEventListener('click', e => {
+  if (matchMedia('(pointer: coarse)').matches) return;
+  e.preventDefault();
+  openCam();
+});
+
+async function openCam(){
+  const run = ++camRun;
+  $('shoot').disabled = true;
+  $('camMsg').textContent = '正在開啟鏡頭，請允許瀏覽器使用鏡頭…';
+  cam.showModal();
+  try {
+    if (!navigator.mediaDevices) throw new Error('unsupported');
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    // 等待授權時視窗已關掉，就立刻關閉鏡頭
+    if (run !== camRun) return s.getTracks().forEach(t => t.stop());
+    stream = s;
+    video.srcObject = s;
+    await video.play();
+    if (run !== camRun) return;
+    $('camMsg').textContent = '把整張卡放進畫面，對焦清楚後按「拍下」。';
+    $('shoot').disabled = false;
+  } catch (err) {
+    if (run !== camRun) return;
+    $('camMsg').textContent = ({
+      NotAllowedError: '鏡頭權限被拒絕，請在瀏覽器網址列旁允許鏡頭後再試',
+      NotFoundError: '找不到鏡頭',
+      NotReadableError: '鏡頭打不開，可能正被其他程式使用'
+    }[err.name] || '這個瀏覽器無法開啟鏡頭') + '。也可以取消後改用「上傳圖片」。';
+  }
+}
+
+// 按取消、按 Esc、拍完都會觸發 close，統一在這裡關鏡頭
+cam.addEventListener('close', () => {
+  camRun++;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = video.srcObject = null;
+});
+$('camClose').addEventListener('click', () => cam.close());
+$('shoot').addEventListener('click', () => {
+  const shot = crop(video, 0, 0, video.videoWidth, video.videoHeight, 1);
+  cam.close();
+  shot.toBlob(b => { if (b) useImage(b); else say('拍照失敗，請再試一次。'); }, 'image/jpeg', .95);
+});
 
 async function recognize(x, y, w, h, run, src = bmp){
   cards = cards || await loading;
