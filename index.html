@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>遊戲王卡片效果查詢｜日文卡拍照翻譯繁體中文</title>
-<meta name="description" content="免費的遊戲王卡片效果查詢工具：拍下日文卡，或輸入日文、中文卡名與左下角 8 位數字，立即查看繁體中文效果。免註冊，手機、電腦都能用。">
+<title>遊戲王卡片效果查詢｜日文、英文卡拍照翻譯繁體中文</title>
+<meta name="description" content="免費的遊戲王卡片效果查詢工具：拍下日文或英文卡，或輸入中、日、英文卡名與左下角 8 位數字，立即查看繁體中文效果。免註冊，手機、電腦都能用。">
 <link rel="canonical" href="https://mattwang877.github.io/ygo-card/">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="zh_TW">
-<meta property="og:title" content="遊戲王卡片效果查詢｜日文卡拍照翻譯繁體中文">
-<meta property="og:description" content="拍下日文遊戲王卡，或輸入卡名，立即查看繁體中文效果。">
+<meta property="og:title" content="遊戲王卡片效果查詢｜日文、英文卡拍照翻譯繁體中文">
+<meta property="og:description" content="拍下日文或英文遊戲王卡，或輸入卡名，立即查看繁體中文效果。">
 <meta property="og:url" content="https://mattwang877.github.io/ygo-card/">
 <meta property="og:image" content="https://mattwang877.github.io/ygo-card/icons/icon-512.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -19,7 +19,7 @@
 </head>
 <body>
 <h1>遊戲王卡片效果查詢</h1>
-<p class="sub">拍下日文卡，或輸入卡名，查看繁體中文效果。</p>
+<p class="sub">拍下日文或英文卡，或輸入中、日、英文卡名，查看繁體中文效果。</p>
 <p class="sub">隨手拍就好，App 會自己找卡片。整張卡要入鏡、避開反光。</p>
 <p id="ready" class="sub">正在背景下載辨識資料…</p>
 <label class="btn">拍照<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
@@ -37,7 +37,7 @@
 </form>
 <p id="status" role="status"></p>
 <div id="results"></div>
-<p class="sub">資料來源：MyCard ygopro-database，民間譯文自動轉繁體，非官方。更新至 2026-12-26。卡圖讀取自百鴿圖庫（簡體中文版）。</p>
+<p class="sub">資料來源：MyCard ygopro-database，民間譯文自動轉繁體，非官方。更新至 2026-12-26。英文資料來自 YGOPRODeck。卡圖讀取自百鴿圖庫（簡體中文版）。</p>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <!-- 一般 script、共用全域變數，順序不要調換 -->

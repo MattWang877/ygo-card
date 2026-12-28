@@ -2,8 +2,13 @@
 const $ = id => document.getElementById(id);
 const say = msg => { $('status').textContent = msg; };
 const norm = t => String(t || '').normalize('NFKC').replace(/[\s・･·\-‐―—]/g, '').toLowerCase();
+// 英文比對用：去掉重音符號、空格與標點
+const latin = t => String(t || '').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '');
 let latest = 0, cards;
-const loading = fetch('data/cards.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+const getJson = url => fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+// 英文卡名補在每筆的第 9 欄；英文檔下載失敗時，中日文功能照常
+const loading = Promise.all([getJson('data/cards.json'), getJson('data/enname.json').catch(() => [])])
+  .then(([list, en]) => { list.forEach((c, i) => { c[8] = en[i] || ''; }); return list; });
 loading.catch(() => {});
 
 function el(tag, text, cls){
