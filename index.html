@@ -18,6 +18,8 @@ h1{font-size:1.3rem;margin:0 0 8px}
 .alt{background:transparent;color:inherit;border:1px solid #888;margin-top:8px}
 #preview{display:block;max-width:100%;max-height:40vh;margin:8px auto}
 #preview[hidden]{display:none}
+#video{display:block;width:min(100%,45vh);aspect-ratio:3/4;object-fit:cover;margin:8px auto;border-radius:8px;background:#000}
+#camera .btn{width:100%}
 .card{border:1px solid #888;border-radius:8px;padding:12px;margin:12px 0}
 .card h2{font-size:1.15rem;margin:0}
 .pic{display:block;width:70%;max-width:280px;height:auto;margin:10px auto;border-radius:6px}
@@ -29,8 +31,15 @@ pre{white-space:pre-wrap;font-family:inherit;margin:8px 0 0}
 <h1>遊戲王卡片翻譯</h1>
 <p class="sub">隨手拍就好，App 會自己找卡片。整張卡要入鏡、避開反光。</p>
 <p id="ready" class="sub">正在背景下載辨識資料…</p>
-<label class="btn">拍照<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
-<label class="btn alt">上傳圖片<input id="album" type="file" accept="image/*" hidden></label>
+<div id="source">
+  <label class="btn">拍照<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
+  <label class="btn alt">上傳圖片<input id="album" type="file" accept="image/*" hidden></label>
+</div>
+<div id="camera" hidden>
+  <video id="video" playsinline muted></video>
+  <button id="shoot" type="button" class="btn">拍攝</button>
+  <button id="cancel" type="button" class="btn alt">取消</button>
+</div>
 <img id="preview" alt="卡片照片" hidden>
 <form class="row" id="form">
   <input id="query" type="text" placeholder="密碼或日文卡名" aria-label="密碼或日文卡名">
@@ -146,11 +155,15 @@ function getWorker(lang, params){
   return workers[lang];
 }
 
-async function pick(e){
+function pick(e){
   const file = e.target.files[0];
   e.target.value = '';
-  if (!file) return;
+  if (file) usePhoto(file);
+}
+
+async function usePhoto(file){
   latest++;
+  closeCamera();
   $('results').replaceChildren();
   $('query').value = '';
   try { bmp = await createImageBitmap(file); } catch (err) { return say('這張圖片讀不了，請改用 JPG。'); }
@@ -162,6 +175,57 @@ async function pick(e){
 }
 $('photo').addEventListener('change', pick);
 $('album').addEventListener('change', pick);
+
+// 電腦瀏覽器不支援 capture，按拍照只會跳出選檔案視窗，所以改在網頁裡開相機
+$('photo').addEventListener('click', e => {
+  if ('capture' in e.target || !navigator.mediaDevices) return;
+  e.preventDefault();
+  openCamera();
+});
+
+const stop = stream => stream && stream.getTracks().forEach(t => t.stop());
+
+async function openCamera(){
+  const run = ++latest, video = $('video');
+  closeCamera();
+  $('results').replaceChildren();
+  $('preview').hidden = true;
+  say('開啟相機中…');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    // 等授權時使用者可能已經改去上傳圖片或查詢
+    if (run !== latest) return stop(stream);
+    video.srcObject = stream;
+    await video.play();
+    if (run !== latest) return closeCamera();
+  } catch (err) {
+    if (run !== latest) return;
+    closeCamera();
+    return say(err.name === 'NotAllowedError' ? '沒有相機權限，請允許瀏覽器使用相機，或改用「上傳圖片」。'
+      : err.name === 'NotFoundError' ? '找不到相機，請改用「上傳圖片」。'
+      : '相機打不開，請確認沒有被其他程式使用，或改用「上傳圖片」。');
+  }
+  say('');
+  $('source').hidden = true;
+  $('camera').hidden = false;
+  $('shoot').focus();
+}
+
+function closeCamera(){
+  stop($('video').srcObject);
+  $('video').srcObject = null;
+  $('camera').hidden = true;
+  $('source').hidden = false;
+}
+
+$('shoot').addEventListener('click', () => {
+  const v = $('video');
+  // 只取中間 3:4 的直式範圍（和預覽一致）：整張橫向畫面裡卡片太小，findCards 會找不到
+  const w = Math.min(v.videoWidth, v.videoHeight * 3 / 4), h = w * 4 / 3;
+  crop(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 1).toBlob(usePhoto);
+  closeCamera();
+});
+$('cancel').addEventListener('click', closeCamera);
 
 async function recognize(x, y, w, h, run, src = bmp){
   cards = cards || await loading;
