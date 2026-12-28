@@ -15,14 +15,28 @@ async function search(q){
   $('results').replaceChildren(...hit.slice(0, 10).map(cardBox));
 }
 
+// 卡圖來自外部圖庫，要等一兩秒：先佔好位置並顯示載入中，失敗就自動重試，再不行可以點一下重來
+function cardPic(c){
+  const box = el('div', '', 'pic'), note = el('span', '卡圖載入中…', 'sub');
+  const load = tries => {
+    const img = el('img');
+    img.alt = c[2] + ' 卡圖';
+    img.onload = () => { box.onclick = null; box.replaceChildren(img); };
+    img.onerror = () => {
+      if (tries > 1) return setTimeout(() => load(tries - 1), 1000);
+      note.textContent = '卡圖載入失敗，點這裡重試';
+      box.onclick = () => { box.onclick = null; note.textContent = '卡圖載入中…'; load(3); };
+    };
+    img.src = 'https://cdn.233.momobako.com/ygopro/pics/' + c[0] + '.jpg';
+  };
+  box.append(note);
+  load(3);
+  return box;
+}
+
 function cardBox(c){
     const box = el('div', '', 'card');
-    const img = el('img', '', 'pic');
-    img.src = 'https://cdn.233.momobako.com/ygopro/pics/' + c[0] + '.jpg';
-    img.alt = c[2] + ' 卡圖';
-    img.loading = 'lazy';
-    img.onerror = () => img.replaceWith(el('div', '（這張卡沒有圖片）', 'sub'));
-    box.append(el('h2', c[2]), el('div', c[1], 'sub'), ...(c[8] ? [el('div', c[8], 'sub')] : []), img, el('pre', c[3]));
+    box.append(el('h2', c[2]), el('div', c[1], 'sub'), ...(c[8] ? [el('div', c[8], 'sub')] : []), cardPic(c), el('pre', c[3]));
     return box;
 }
 
