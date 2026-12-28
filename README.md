@@ -32,6 +32,7 @@
 index.html            網頁本體（GitHub Pages 入口，須在根目錄）
 sw.js                 離線快取（須在根目錄才能管到整個網站）
 manifest.webmanifest  安裝到主畫面的設定
+sitemap.xml           給搜尋引擎的網址清單
 css/style.css         樣式
 js/common.js          共用小工具、下載卡片資料
 js/cards.js           查詢與顯示卡片
