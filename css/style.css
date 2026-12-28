@@ -1,0 +1,21 @@
+:root{color-scheme:light dark}
+body{font-family:system-ui,"PingFang TC",sans-serif;max-width:560px;margin:0 auto;padding:16px;line-height:1.6}
+h1{font-size:1.3rem;margin:0 0 8px}
+.btn,button,input[type=text]{font-size:16px;padding:12px;border-radius:8px;border:1px solid #888;box-sizing:border-box}
+.btn{display:block;text-align:center;background:#1d4ed8;color:#fff;border:0;cursor:pointer}
+.row{display:flex;gap:8px;margin:12px 0}
+.row input{flex:1;min-width:0}
+.alt{background:transparent;color:inherit;border:1px solid #888;margin-top:8px}
+#preview{display:block;max-width:100%;max-height:40vh;margin:8px auto}
+#preview[hidden]{display:none}
+.card{border:1px solid #888;border-radius:8px;padding:12px;margin:12px 0}
+.card h2{font-size:1.15rem;margin:0}
+.pic{display:block;width:70%;max-width:280px;height:auto;margin:10px auto;border-radius:6px}
+.sub{opacity:.7;font-size:.9rem}
+#cam{border:0;border-radius:8px;padding:12px;width:min(720px,94vw);box-sizing:border-box}
+#cam::backdrop{background:rgba(0,0,0,.7)}
+#cam video{display:block;width:100%;max-height:65vh;background:#000;border-radius:6px}
+#cam .row{margin:8px 0 0}
+#cam button{flex:1}
+#camList{width:100%;font-size:16px;padding:10px;margin-bottom:8px;border-radius:8px;box-sizing:border-box}
+pre{white-space:pre-wrap;font-family:inherit;margin:8px 0 0}
