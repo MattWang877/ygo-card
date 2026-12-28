@@ -1,16 +1,22 @@
 // 文字辨識（Tesseract）與卡名、效果文比對
 // 在 OCR 的每一行裡找最像的卡名（容許認錯幾個字）
 const clean = t => norm(t).replace(/[『』「」【】\[\]()|]/g, '');
-function matchNames(lines, list, en){
+const nameKeys = {};
+function matchNames(lines, list, en = false){
+  // 整理過的卡名只算一次
+  const keys = nameKeys[en] = nameKeys[en] || list.map(c => en ? latin(c[8]) : clean(c[1]));
   const texts = lines.map(en ? latin : clean).filter(t => t.length >= 3);
   const out = [];
-  for (const c of list) {
-    const name = en ? latin(c[8]) : clean(c[1]), n = name.length;
+  for (const [at, c] of list.entries()) {
+    const name = keys[at], n = name.length;
     if (n < 3) continue;
     let best = 0;
     // 片假名雜訊很容易湊出相似字串，漢字多的卡名才放寬
     const kanji = (name.match(/[\u4e00-\u9fff]/g) || []).length;
+    // 可以認錯的字數上限；短卡名容易被雜訊碰上，要完全一致
+    const most = n < 5 ? 0 : n * (n < 6 ? (kanji ? 0.2 : 0) : kanji >= 3 ? 0.35 : en ? 0.2 : 0.25);
     for (const t of texts) {
+      if (n - t.length > most) continue;
       let prev = new Array(t.length + 1).fill(0);
       for (let i = 1; i <= n; i++) {
         const cur = [i];
@@ -18,8 +24,8 @@ function matchNames(lines, list, en){
         prev = cur;
       }
       const d = Math.min(...prev);
-      // 短卡名容易被雜訊碰上：要完全一致，3 個字的還要整行幾乎只有它
-      if (n < 5 ? d === 0 && t.length <= n + 1 : d / n <= (n < 6 ? (kanji ? 0.2 : 0) : kanji >= 3 ? 0.35 : en ? 0.2 : 0.25)) best = Math.max(best, n - 2 * d);
+      // 不到 5 個字的，還要整行幾乎只有它
+      if (d <= most && (n >= 5 || t.length <= n + 1)) best = Math.max(best, n - 2 * d);
     }
     if (best) out.push([best, c]);
   }
@@ -38,27 +44,47 @@ function getWorker(lang, params, key = lang){
 }
 const textWorker = en => en ? getWorker('eng', {tessedit_pageseg_mode:'7'}, 'engText') : getWorker('jpn', {tessedit_pageseg_mode:'7'});
 
-async function recognize(x, y, w, h, run, src = bmp, langs = [false]){
-  cards = cards || await loading;
-  // 同一塊用三種大小各讀一次，框得鬆也比較容易讀到
-  const pics = [140, 80, 220].map(t => crop(src, x, y, w, h, Math.min(6, t / h, 2400 / w)));
+// 同一塊用三種大小各讀一次，框得鬆也比較容易讀到
+const sizes = (card, spot) => [140, 80, 220].map(t => {
+  const [x, y, w, h] = place(card, spot);
+  return crop(card, x, y, w, h, Math.min(6, t / h, 2400 / w));
+});
+
+// 讀左下角的密碼。light 找淺色字，soft 保留灰階筆畫，tall 是放大後的高度
+async function readCode(card, stop, { light = false, soft = true, tall = 100 }){
+  const [x, y, w, h] = place(card, CODE_SPOT);
+  const pic = pickDigits(crop(card, x, y, w, h, Math.min(6, tall / h)), light, soft);
+  if (!pic) return [];
   const num = await getWorker('eng', {tessedit_char_whitelist:'0123456789 ', tessedit_pageseg_mode:'7'});
-  let hit = [];
-  for (const pic of pics) {
-    const digits = (await num.recognize(pic)).data.text.replace(/\D/g, '');
-    // 可能多讀到雜字：每一段 8 位數都拿去比對
-    for (let i = 0; !hit.length && i + 8 <= digits.length && digits.length <= 12; i++) hit = cards.filter(c => c[0] === Number(digits.slice(i, i + 8)));
-    if (hit.length || run !== latest) break;
+  if (stop()) return [];
+  const digits = (await num.recognize(pic)).data.text.replace(/\D/g, '');
+  // 可能多讀到雜字：每一段 8 位數都拿去比對
+  for (let i = 0; i + 8 <= digits.length && digits.length <= 12; i++) {
+    const hit = cards.filter(c => c[0] === Number(digits.slice(i, i + 8)));
+    if (hit.length) return hit;
   }
-  // langs：卡名要用哪些語言讀，false 是日文、true 是英文
-  for (const en of langs) {
-    if (hit.length || run !== latest) break;
-    const reader = await textWorker(en);
-    const lines = [];
-    for (const pic of pics) for (const v of [pic, invert(pic)]) lines.push(...(await reader.recognize(v)).data.text.split('\n'));
-    hit = matchNames(lines, cards, en);
+  return [];
+}
+
+// 日文辨識讀到英文卡會讀出英文字母，所以讀一次就能分辨語言
+const count = (t, re) => (t.match(re) || []).length;
+const kana = t => count(t, /[ぁ-んァ-ヶ一-龠々]/g), abc = t => count(t, /[a-z]/gi);
+
+async function readName(card, spot, stop, english){
+  const pics = sizes(card, spot);
+  const read = async en => {
+    const reader = await textWorker(en), lines = [];
+    for (const pic of pics) for (const v of [pic, invert(pic)]) {
+      if (stop()) return [];
+      lines.push(...(await reader.recognize(v)).data.text.split('\n'));
+    }
+    return lines;
+  };
+  if (!english) {
+    const lines = await read(false), hit = matchNames(lines, cards);
+    if (hit.length || !lines.some(t => abc(t) >= 5 && abc(t) > 2 * kana(t))) return hit;
   }
-  return hit;
+  return matchNames(await read(true), cards, true);
 }
 
 // 閃卡的卡名會反光，效果欄比較好讀：用日文效果文比對
@@ -98,10 +124,14 @@ async function matchText(raw){
 // 英文效果文：比對單字與相鄰兩字的組合，越少見的字詞分數越高
 let enIndex;
 function loadEnglish(){
-  enIndex = enIndex || getJson('data/entext.json').then(list => {
-    const df = new Map();
-    const docs = list.map(t => new Set(tokens(t)));
-    for (const d of docs) for (const w of d) df.set(w, (df.get(w) || 0) + 1);
+  enIndex = enIndex || getJson('data/entext.json').then(async list => {
+    const df = new Map(), docs = [];
+    for (const t of list) {
+      const d = new Set(tokens(t));
+      for (const w of d) df.set(w, (df.get(w) || 0) + 1);
+      // 分段整理，畫面才不會卡住
+      if (docs.push(d) % 400 === 0) await new Promise(ok => setTimeout(ok));
+    }
     return { docs, df };
   });
   enIndex.catch(() => { enIndex = null; });
@@ -117,9 +147,8 @@ async function matchEnglish(raw){
   const { docs, df } = await loadEnglish();
   const idf = w => Math.log(docs.length / df.get(w));
   const q = [...new Set(tokens(raw))], known = q.filter(w => df.has(w));
-  // 讀到夠多常見的英文字，就當作是英文卡
-  const sure = known.filter(w => w.length >= 3 && !w.includes(' ') && df.get(w) >= 20).length >= 6;
-  if (!sure) return { hit: [], sure };
+  // 認得的常見英文字太少，多半是雜訊
+  if (known.filter(w => w.length >= 3 && !w.includes(' ') && df.get(w) >= 20).length < 6) return [];
   const total = known.reduce((v, w) => v + idf(w), 0);
   const scored = docs.map((d, i) => {
     let v = 0;
@@ -127,16 +156,16 @@ async function matchEnglish(raw){
     return [v / total * (.7 + .3 * Math.min(q.length, d.size) / Math.max(q.length, d.size)), cards[i]];
   }).sort((a, b) => b[0] - a[0]);
   const best = scored[0][0];
-  if (best < .45) return { hit: [], sure };
+  if (best < .45) return [];
   const uniq = [...new Map(scored.filter(x => x[0] >= best - .05).map(x => [x[1][2] + x[1][3], x[1]])).values()];
-  return { hit: uniq.length <= 3 ? uniq : [], sure };
+  return uniq.length <= 3 ? uniq : [];
 }
 
-// 讀一塊多行文字，回傳找到的卡與「確定是這種語言」；psm 6 是整塊文字，3 是整張照片自動分段
+// 讀一塊多行文字；psm 6 是整塊文字，3 是整張照片自動分段
 async function readText(src, x, y, w, h, width, psm, en = false){
   const reader = await textWorker(en);
   await reader.setParameters({ tessedit_pageseg_mode: psm });
   const text = (await reader.recognize(crop(src, x, y, w, h, width / w))).data.text;
   await reader.setParameters({ tessedit_pageseg_mode: '7' });
-  return en ? matchEnglish(text) : { hit: await matchText(text), sure: (text.match(/[ぁ-ん]/g) || []).length >= 15 };
+  return text;
 }

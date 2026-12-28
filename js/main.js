@@ -31,36 +31,49 @@ async function auto(){
     await new Promise(ok => setTimeout(ok, 30));
     const list = [...findCards(bmp), bmp];
     say('辨識中…');
-    // 第一步：讀效果欄（不受卡名反光影響）。先當日文讀，看不出是日文再當英文讀
-    let english = false, japanese = false;
-    const tryText = async (...area) => {
-      for (const en of [false, true]) {
-        if (en ? japanese : english) continue;
-        const { hit, sure } = await readText(...area, en);
-        if (run !== latest || hit.length) return hit;
-        if (sure && en) english = true;
-        if (sure && !en) japanese = true;
+    cards = cards || await loading;
+    let hit = [], english = false;
+    const end = Date.now() + 20000;   // 最多花 20 秒，免得一直等
+    const stop = () => run !== latest || hit.length > 0 || Date.now() > end;
+    // 依序試，任何一種讀法先認出來就全部停止
+    const scan = async (jobs, read) => {
+      for (const job of jobs) {
+        if (stop()) return;
+        const got = await read(...job);
+        if (got.length && !hit.length) hit = got;
       }
-      return [];
     };
-    for (const card of list.slice(0, -1)) {
-      const hit = await tryText(card, .05 * card.width, .735 * card.height, .9 * card.width, .2 * card.height, 1500, '6');
-      if (run !== latest) return;
-      if (hit.length) return found(hit);
-    }
-    const whole = await tryText(bmp, 0, 0, bmp.width, bmp.height, Math.min(2400, Math.max(1600, bmp.width)), '3');
+    // 第一步：讀密碼，最快也最準，多半不到一秒
+    const codes = modes => modes.flatMap(mode => list.map(card => [card, stop, mode]));
+    await scan(codes([{}, { light: true }]), readCode);
     if (run !== latest) return;
-    if (whole.length) return found(whole);
-    // 第二步：卡名與密碼。先讓每個候選框讀卡名位置，都讀不到再試其他位置
-    const langs = english ? [true] : japanese ? [false] : [false, true];
-    for (const [from, to] of [[0, 1], [1, SPOTS.length]]) {
-      for (const card of list) for (const [x, y, w, h] of SPOTS.slice(from, to)) {
-        const hit = await recognize(x * card.width, y * card.height, w * card.width, h * card.height, run, card, langs);
-        if (run !== latest) return;
-        if (hit.length) return found(hit);
+    if (hit.length) return found(hit);
+
+    // 第二步：讀效果欄。先當日文讀，讀出來是英文字母再改用英文讀
+    const readEffect = async (...area) => {
+      if (!english) {
+        const text = await readText(...area);
+        if (stop()) return [];
+        english = abc(text) >= 20 && abc(text) > 2 * kana(text);
+        if (!english) return matchText(text);
       }
-    }
-    say('認不出來。閃卡請一次拍一張、靠近拍清楚下面的效果欄，或直接輸入卡名。');
+      const text = await readText(...area, true);
+      return stop() ? [] : matchEnglish(text);
+    };
+    const effects = list.slice(0, 2).filter(card => card !== bmp)
+      .map(card => [card, ...place(card, [.03, .735, .94, .205]), 1500, '6']);
+    effects.push([bmp, 0, 0, bmp.width, bmp.height, Math.min(2400, Math.max(1600, bmp.width)), '3']);
+
+    // 再讀卡名：先讓每個候選框讀最準的位置，都讀不到再試其他位置
+    const names = [...list.map(card => [card, NAME_SPOTS[0]]), ...list.flatMap(card => NAME_SPOTS.slice(1).map(spot => [card, spot]))];
+    // 同時換幾種讀法再試密碼，哪邊先認出來就用哪邊
+    const words = scan(effects, readEffect).then(() => scan(names, (card, spot) => readName(card, spot, stop, english)));
+    const more = scan(codes([{ tall: 180 }, { soft: false, tall: 180 }, { light: true, soft: false, tall: 180 }]), readCode);
+    const won = task => task.then(() => hit.length ? null : new Promise(() => {}));
+    await Promise.race([won(words), won(more), Promise.all([words, more])]);
+    if (run !== latest) return;
+    if (hit.length) return found(hit);
+    say('認不出來。閃卡請一次拍一張、靠近拍清楚左下角的數字和效果欄，或直接輸入卡名。');
   } catch (err) {
     if (run === latest) say('辨識失敗，請手動輸入。' + (err.message || err));
   }
