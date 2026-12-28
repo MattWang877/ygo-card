@@ -1,6 +1,24 @@
 // 主流程：選圖、辨識步驟、啟動
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-
+// 自動更新：有新版就重新整理，但不打斷正在拍照或查卡的人
+const offline = navigator.serviceWorker;
+let used = false, updated = false, hiddenAt = 0;
+const refresh = () => { if (updated && !used) location.reload(); };
+if (offline) {
+  const hadOld = offline.controller;
+  for (const type of ['pointerdown', 'keydown', 'input']) addEventListener(type, () => { used = true; }, true);
+  offline.addEventListener('controllerchange', () => { if (hadOld) { updated = true; refresh(); } });
+}
+function startOffline(){
+  if (offline) offline.register('sw.js').then(reg => {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { hiddenAt = Date.now(); return; }
+      // 放在背景超過 5 分鐘，視為重新開始使用
+      if (Date.now() - hiddenAt > 5 * 60000) used = false;
+      refresh();
+      reg.update().catch(() => {});
+    });
+  }).catch(() => {});
+}
 let bmp, url;
 
 async function pick(e){
@@ -85,8 +103,10 @@ loading.then(() => Promise.all([
   loadTexts(),
   getWorker('eng', {tessedit_char_whitelist:'0123456789 ', tessedit_pageseg_mode:'7'}),
   getWorker('jpn', {tessedit_pageseg_mode:'7'})
-])).then(() => { ready.textContent = '辨識功能已就緒。'; loadEnglish().catch(() => {}); })
-  .catch(() => { ready.textContent = '辨識資料還沒下載完成，拍照時會再試一次。'; });
+])).then(() => { ready.textContent = '辨識功能已就緒。'; return loadEnglish().catch(() => {}); })
+  .catch(() => { ready.textContent = '辨識資料還沒下載完成，拍照時會再試一次。'; })
+  // 等網頁自己的資料都載完才做離線快取，兩邊同時抓同一個大檔案會互相衝突
+  .finally(() => setTimeout(startOffline, 500));
 
 $('form').addEventListener('submit', e => {
   e.preventDefault();

@@ -90,7 +90,7 @@ async function readName(card, spot, stop, english){
 // 閃卡的卡名會反光，效果欄比較好讀：用日文效果文比對
 let texts;
 function loadTexts(){
-  texts = texts || fetch('data/jptext.json').then(r => { if (!r.ok) throw new Error('效果文下載失敗'); return r.json(); })
+  texts = texts || getJson('data/jptext.json')
     .then(list => list.map(t => letters(t)));
   texts.catch(() => { texts = null; });
   return texts;
