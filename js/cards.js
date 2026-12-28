@@ -15,22 +15,38 @@ async function search(q){
   $('results').replaceChildren(...hit.slice(0, 10).map(cardBox));
 }
 
-// 卡圖來自外部圖庫，要等一兩秒：先佔好位置並顯示載入中，失敗就自動重試，再不行可以點一下重來
+// 卡圖來自百鴿圖庫，有些網路連過去很慢或連不上：3 秒沒載完就同時走圖片代理，哪邊先到用哪邊
 function cardPic(c){
-  const box = el('div', '', 'pic'), note = el('span', '卡圖載入中…', 'sub');
-  const load = tries => {
-    const img = el('img');
-    img.alt = c[2] + ' 卡圖';
-    img.onload = () => { box.onclick = null; box.replaceChildren(img); };
-    img.onerror = () => {
-      if (tries > 1) return setTimeout(() => load(tries - 1), 1000);
+  const box = el('div', '', 'pic'), note = el('span', '', 'sub');
+  const source = 'cdn.233.momobako.com/ygopro/pics/' + c[0] + '.jpg';
+  const load = () => {
+    let done = false, failed = 0, proxied = false;
+    const fail = () => {
+      if (done) return;
+      done = true;
       note.textContent = '卡圖載入失敗，點這裡重試';
-      box.onclick = () => { box.onclick = null; note.textContent = '卡圖載入中…'; load(3); };
+      box.onclick = load;
     };
-    img.src = 'https://cdn.233.momobako.com/ygopro/pics/' + c[0] + '.jpg';
+    const attempt = src => {
+      const img = el('img');
+      img.alt = c[2] + ' 卡圖';
+      img.onload = () => { if (!done) { done = true; box.replaceChildren(img); } };
+      img.onerror = () => { failed++; if (failed === 2) fail(); else proxy(); };
+      img.src = src;
+    };
+    const proxy = () => {
+      if (done || proxied) return;
+      proxied = true;
+      attempt('https://wsrv.nl/?url=' + source);
+    };
+    box.onclick = null;
+    note.textContent = '卡圖載入中…';
+    box.replaceChildren(note);
+    attempt('https://' + source);
+    setTimeout(proxy, 3000);
+    setTimeout(fail, 20000);
   };
-  box.append(note);
-  load(3);
+  load();
   return box;
 }
 
